@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandControlMessage, FilePushState } from '../../app/controlMessage/CommandControlMessage';
 import { FilePushResponseStatus } from '../../app/googDevice/filePush/FilePushResponseStatus';
 import Protocol from '../../common/AdbProtocol';
@@ -60,6 +60,13 @@ class FakeChannel extends EventTarget {
     }
 }
 
+// A folder of its own: other test files upload at the same time.
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'file-push-'));
+for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp);
+afterAll(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(temp, { recursive: true, force: true });
+});
 const leftovers = () => fs.readdirSync(os.tmpdir()).filter((name) => /^(apk_install|adb_push)_/.test(name));
 
 describe('FilePushReader in install mode', () => {
