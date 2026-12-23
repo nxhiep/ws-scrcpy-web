@@ -21,6 +21,8 @@ export class AdbkitFilePushStream extends FilePushStream {
     constructor(
         private readonly socket: Multiplexer,
         private readonly fileListingClient: FilePushTarget,
+        /** What the server does with each upload: SEND stores it, INST installs it. */
+        private readonly command: string = Protocol.SEND,
     ) {
         super();
     }
@@ -66,7 +68,7 @@ export class AdbkitFilePushStream extends FilePushStream {
     public sendEventNew({ id }: { id: number }): void {
         let pushId = id;
         const newParams = { id, state: FilePushState.NEW };
-        const channel = this.socket.createChannel(new TextEncoder().encode(Protocol.SEND));
+        const channel = this.socket.createChannel(new TextEncoder().encode(this.command));
         const onMessage = (event: MessageEvent): void => {
             const reader = new BinaryReader(new Uint8Array(event.data as ArrayBuffer));
             // Distinct from the outer `id` param (the push-request id): this is the

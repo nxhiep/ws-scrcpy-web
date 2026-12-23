@@ -1,0 +1,112 @@
+import Protocol from '../../../common/AdbProtocol';
+import { Multiplexer } from '../../../packages/multiplexer/Multiplexer';
+import { ManagerClient } from '../../client/ManagerClient';
+import { attachFsChannelKeepAlive } from '../client/fsChannelKeepAlive';
+import { buildFslsInitData, buildMultiplexUrl, type MultiplexUrlParams } from '../client/multiplexConnection';
+import { AdbkitFilePushStream } from '../filePush/AdbkitFilePushStream';
+import FilePushHandler, { type PushUpdateParams } from '../filePush/FilePushHandler';
+import type { ApkPusher } from './ApkInstallQueue';
+import { CONNECTION_LOST, CONNECTION_LOST_INSTALLING, describeInstallError } from './installMessages';
+
+/**
+ * An install can wait minutes for a tap on the phone with nothing to send, and
+ * a proxy in between (Cloudflare: 100 s) drops a WebSocket that stays silent.
+ */
+const KEEP_BUSY_MS = 30_000;
+
+/** The page's shared multiplex socket, opened the way ManagerClient opens it. */
+function rootSocket(url: string): Multiplexer {
+    const existing = ManagerClient.sockets.get(url);
+    if (existing) return existing;
+    const ws = new WebSocket(url);
+    ws.addEventListener('close', () => {
+        ManagerClient.sockets.delete(url);
+    });
+    const root = Multiplexer.wrap(ws);
+    root.on('empty', () => {
+        root.close();
+    });
+    ManagerClient.sockets.set(url, root);
+    return root;
+}
+
+/** Right away, not once the socket opens: a root with no channel closes itself. */
+function openFileChannel(root: Multiplexer, udid: string): Multiplexer {
+    try {
+        return root.createChannel(buildFslsInitData(udid));
+    } catch {
+        throw new Error(CONNECTION_LOST);
+    }
+}
+
+/** Connect to the device's file channel, ready to upload APKs that the server installs. */
+export async function openApkChannel(udid: string, params: MultiplexUrlParams): Promise<ApkPusher> {
+    const fsChannel = openFileChannel(rootSocket(buildMultiplexUrl(params)), udid);
+    const detachKeepAlive = attachFsChannelKeepAlive(fsChannel);
+
+    let lost = false;
+    let fail: (() => void) | undefined;
+    // Registered before any upload channel exists, so a lost connection is
+    // reported as that and not as whatever each upload makes of it.
+    fsChannel.addEventListener('close', () => {
+        lost = true;
+        fail?.();
+    });
+    await new Promise<void>((resolve, reject) => {
+        fsChannel.addEventListener('open', () => resolve());
+        fsChannel.addEventListener('close', () => reject(new Error(CONNECTION_LOST)));
+    });
+
+    // The handler listens for drops on the element it is given. This one is
+    // never in the page: only its chunked upload is wanted here.
+    const handler = new FilePushHandler(
+        document.createElement('div'),
+        // The server names the file itself; the path only has to be a valid one.
+        new AdbkitFilePushStream(fsChannel, { getPath: () => '/' }, Protocol.INST),
+    );
+
+    const push = (file: File, onProgress: (percent: number) => void): Promise<void> =>
+        new Promise((resolve, reject) => {
+            if (lost) {
+                reject(new Error(CONNECTION_LOST));
+                return;
+            }
+            let sent = false;
+            const keepBusy = setInterval(() => fsChannel.send('busy'), KEEP_BUSY_MS);
+            const settle = (error?: Error): void => {
+                clearInterval(keepBusy);
+                handler.removeEventListener(listener);
+                fail = undefined;
+                if (error) reject(error);
+                else resolve();
+            };
+            fail = () => settle(new Error(sent ? CONNECTION_LOST_INSTALLING : CONNECTION_LOST));
+            const listener = {
+                onDragEnter: () => false,
+                onDragLeave: () => false,
+                onDrop: () => false,
+                onError: () => fail?.(),
+                onFilePushUpdate: ({ progress, error, finished, message }: PushUpdateParams) => {
+                    if (error) {
+                        settle(new Error(describeInstallError(message)));
+                    } else if (finished) {
+                        settle();
+                    } else {
+                        sent = progress >= 100;
+                        onProgress(progress);
+                    }
+                },
+            };
+            handler.addEventListener(listener);
+            handler.onFilesDrop([file]);
+        });
+
+    return {
+        push,
+        dispose: () => {
+            handler.release();
+            detachKeepAlive();
+            fsChannel.close();
+        },
+    };
+}

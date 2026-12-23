@@ -23,6 +23,9 @@ export interface DragAndPushListener {
 
 const TAG = '[FilePushHandler]';
 
+/** Starts the message of an upload that failed in the browser, before the server had a say. */
+export const UNREADABLE_FILE = 'Cannot read file: ';
+
 export default class FilePushHandler implements DragEventListener {
     public static readonly REQUEST_NEW_PUSH_ID = 0; // ignored on server, when state is `NEW_PUSH_ID`
 
@@ -191,7 +194,18 @@ export default class FilePushHandler implements DragEventListener {
         files.forEach((file: File) => {
             const { type, name } = file;
             if (this.filePushStream.isAllowedFile(file)) {
-                this.pushFile(file);
+                // The file can be gone or locked by the time it is read.
+                this.pushFile(file).catch((error: unknown) => {
+                    const reason = error instanceof Error ? error.message : String(error);
+                    this.sendUpdate({
+                        pushId: FilePushHandler.REQUEST_NEW_PUSH_ID,
+                        fileName: name,
+                        message: `${UNREADABLE_FILE}${reason}`,
+                        progress: -1,
+                        error: true,
+                        finished: true,
+                    });
+                });
             } else {
                 const errorParams: PushUpdateParams = {
                     pushId: FilePushHandler.REQUEST_NEW_PUSH_ID,
