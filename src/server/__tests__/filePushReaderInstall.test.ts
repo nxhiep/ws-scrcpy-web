@@ -10,6 +10,7 @@ import { waitFor } from '../../testSupport/waitFor';
 import { AdbClient } from '../AdbClient';
 import { FilePushReader } from '../goog-device/filePush/FilePushReader';
 import { FileListing } from '../goog-device/mw/FileListing';
+import * as savedFiles from '../goog-device/savedFiles';
 
 // AdbUtils reads the adb path from Config while it is being imported.
 vi.mock('../Config', () => ({ Config: { getInstance: () => ({ adbPath: '/opt/adb/adb' }) } }));
@@ -22,12 +23,15 @@ class FakeChannel extends EventTarget {
     readyState = 1;
     readonly codes: number[] = [];
     pushId = -1;
+    /** What followed the status in the last answer. */
+    detail = '';
     closed?: { code?: number | undefined; reason?: string | undefined };
 
     send(data: Buffer): void {
         const code = data.readInt8(2);
         if (code === FilePushResponseStatus.NEW_PUSH_ID) this.pushId = data.readInt16BE(0);
         this.codes.push(code);
+        this.detail = data.subarray(3).toString('utf8');
     }
     close(code?: number, reason?: string): void {
         if (this.readyState === this.CLOSED) return;
@@ -194,6 +198,41 @@ describe('FilePushReader in install mode', () => {
         await waitFor(() => expect(push.mock.calls.length > 0).toBe(true));
         expect(push).toHaveBeenCalledWith('SER', expect.any(String), '/sdcard/app.apk');
         expect(install).not.toHaveBeenCalled();
+    });
+
+    describe('in save mode', () => {
+        const save = vi.spyOn(savedFiles, 'saveToPhone');
+        const saveChannel = () => {
+            const handle = FileListing as unknown as {
+                handleNewChannel(serial: string, channel: Multiplexer, data: ArrayBuffer): void;
+            };
+            const command = new TextEncoder().encode(Protocol.SAVE);
+            handle.handleNewChannel('SER', channel as unknown as Multiplexer, Uint8Array.from(command).buffer);
+        };
+
+        it('saves the upload and answers with the place it chose', async () => {
+            save.mockResolvedValue({ dir: 'Pictures', name: 'ảnh (1).png' });
+            saveChannel();
+            channel.upload('/ảnh.png', ['PNG']);
+            channel.finish();
+            await waitFor(() => expect(channel.closed !== undefined).toBe(true));
+            expect(save).toHaveBeenCalledWith(expect.any(AdbClient), 'SER', expect.any(String), '/ảnh.png');
+            expect(channel.codes[channel.codes.length - 1]).toBe(FilePushResponseStatus.NO_ERROR);
+            expect(JSON.parse(channel.detail)).toEqual({ dir: 'Pictures', name: 'ảnh (1).png' });
+            expect(install).not.toHaveBeenCalled();
+            expect(push).not.toHaveBeenCalled();
+            expect(newFiles()).toEqual([]);
+        });
+
+        it('closes with the reason when saving fails', async () => {
+            save.mockRejectedValue(new Error('PHONE_NO_SPACE'));
+            saveChannel();
+            channel.upload('/a.png', ['PNG']);
+            channel.finish();
+            await waitFor(() => expect(channel.closed !== undefined).toBe(true));
+            expect(channel.closed).toEqual({ code: 4012, reason: 'PHONE_NO_SPACE' });
+            expect(newFiles()).toEqual([]);
+        });
     });
 
     it('is what the INST command on the file channel opens', async () => {

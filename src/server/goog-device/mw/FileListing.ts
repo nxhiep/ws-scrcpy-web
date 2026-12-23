@@ -78,6 +78,9 @@ export class FileListing extends Mw {
             case Protocol.INST:
                 FilePushReader.handle(serial, channel, 'install');
                 break;
+            case Protocol.SAVE:
+                FilePushReader.handle(serial, channel, 'save');
+                break;
             default:
                 FileListing.log.error(`Invalid message. Wrong command (${cmd})`);
                 channel.close(4001, closeReason(`Invalid message. Wrong command (${cmd})`));

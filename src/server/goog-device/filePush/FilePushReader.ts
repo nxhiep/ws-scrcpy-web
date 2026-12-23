@@ -8,6 +8,7 @@ import { Config } from '../../Config';
 import { Logger } from '../../Logger';
 import { assertSafeRemotePath } from '../../security/deviceInput';
 import { closeReason } from '../../util/closeReason';
+import { saveToPhone } from '../savedFiles';
 
 enum State {
     INITIAL = 0,
@@ -18,8 +19,8 @@ enum State {
     CANCEL = 5,
 }
 
-/** Store the upload at the path the client names, or install it as an APK. */
-export type FilePushMode = 'push' | 'install';
+/** Store the upload at the path the client names, install it as an APK, or save it under a free name. */
+export type FilePushMode = 'push' | 'install' | 'save';
 
 export class FilePushReader {
     private static fileId = 1;
@@ -72,11 +73,17 @@ export class FilePushReader {
         return true;
     }
 
-    private sendResponse(status: FilePushResponseStatus): void {
+    /** `detail` follows the status as JSON; clients that expect none ignore it. */
+    private sendResponse(status: FilePushResponseStatus, detail?: object): void {
         if (this.channel.readyState === this.channel.CLOSING || this.channel.readyState === this.channel.CLOSED) {
             return;
         }
-        this.channel.send(FilePushReader.createResponse(this.pushId, status) as unknown as BufferSource);
+        const response = FilePushReader.createResponse(this.pushId, status);
+        this.channel.send(
+            (detail
+                ? Buffer.concat([response, Buffer.from(JSON.stringify(detail))])
+                : response) as unknown as BufferSource,
+        );
     }
 
     private closeWithError(code: number, message?: string): void {
@@ -197,12 +204,15 @@ export class FilePushReader {
                     };
                     this.delivering = true;
                     try {
+                        let detail: object | undefined;
                         if (this.mode === 'install') {
                             await this.adbClient.install(this.serial, this.tempFilePath);
+                        } else if (this.mode === 'save') {
+                            detail = await saveToPhone(this.adbClient, this.serial, this.tempFilePath, this.fileName);
                         } else {
                             await this.adbClient.push(this.serial, this.tempFilePath, this.fileName);
                         }
-                        this.sendResponse(FilePushResponseStatus.NO_ERROR);
+                        this.sendResponse(FilePushResponseStatus.NO_ERROR, detail);
                     } catch (error: any) {
                         Logger.for('FilePushReader').error(
                             `Push error (${this.serial} | ${this.fileName}):`,

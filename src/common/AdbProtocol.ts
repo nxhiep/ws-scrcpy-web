@@ -9,6 +9,8 @@ const AdbProtocol = {
     SEND: 'SEND',
     // Ours, not adb's: an upload that is installed instead of stored.
     INST: 'INST',
+    // Ours: an upload stored where the server decides, under a free name.
+    SAVE: 'SAVE',
     DATA: 'DATA',
     DONE: 'DONE',
     DENT: 'DENT',
