@@ -1,11 +1,15 @@
 # Fork của ws-scrcpy-web: kéo-thả file
 
-Khác bản gốc [bilbospocketses/ws-scrcpy-web](https://github.com/bilbospocketses/ws-scrcpy-web) một điểm: **thả file vào màn hình đang chiếu**.
+Khác bản gốc [bilbospocketses/ws-scrcpy-web](https://github.com/bilbospocketses/ws-scrcpy-web) ở hai điểm.
+
+**Thả file vào màn hình đang chiếu:**
 
 - File `.apk`: cài lên điện thoại (`adb install -r`, giữ dữ liệu app).
 - File khác: lưu vào điện thoại. Ảnh vào `Pictures`, video vào `Movies`, còn lại vào `Download`. Trùng tên thì thêm số, không ghi đè.
 
 Mã chính ở `src/app/googDevice/fileDrop/` và `src/server/goog-device/savedFiles.ts`.
+
+**Chạy được sau CDN (Cloudflare) khi bật đăng nhập:** bản gốc trả trang đăng nhập cho cả file `.js`/`.css`, CDN lưu lại và nút connect hỏng. Bản này trả 401 kèm `no-store` (`src/server/auth/AuthGate.ts`), và địa chỉ các file có mã phiên bản (`fork/assetUrls.mjs`).
 
 Nhánh dùng là `apk`. Nhánh `main` là bản chụp của bản gốc lúc fork, không dùng.
 

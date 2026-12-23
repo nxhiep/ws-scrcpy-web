@@ -1,7 +1,8 @@
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import MiniCssExtractPlugin from 'mini-css-extract-plugin';
 import path from 'path';
 import webpack from 'webpack';
+import { stampAssetUrls } from '../fork/assetUrls.mjs';
 
 export const PROJECT_ROOT = path.resolve(__dirname, '..');
 export const SERVER_DIST_PATH = path.join(PROJECT_ROOT, 'dist');
@@ -125,15 +126,26 @@ class CopyHelpDirPlugin {
     }
 }
 
+// Runs after the bundles are written: their content decides their address.
+class StampAssetUrlsPlugin {
+    apply(compiler: webpack.Compiler) {
+        compiler.hooks.done.tap('StampAssetUrlsPlugin', (stats) => {
+            if (stats.hasErrors()) return;
+            const page = readFileSync(path.join(PROJECT_ROOT, 'public/index.html'), 'utf-8');
+            writeFileSync(path.join(CLIENT_DIST_PATH, 'index.html'), stampAssetUrls(page, CLIENT_DIST_PATH));
+        });
+    }
+}
+
 const front: webpack.Configuration = {
     entry: path.join(PROJECT_ROOT, './src/app/index.ts'),
     externals: ['fs'],
     plugins: [
-        new MiniCssExtractPlugin({ filename: 'bundle.css' }),
-        new CopyFilePlugin(
-            path.resolve(PROJECT_ROOT, 'public/index.html'),
-            path.resolve(CLIENT_DIST_PATH, 'index.html'),
-        ),
+        new MiniCssExtractPlugin({
+            filename: 'bundle.css',
+            chunkFilename: '[id].bundle.css?v=[contenthash:12]',
+        }),
+        new StampAssetUrlsPlugin(),
         // Favicon — derive it from the app icon (assets/tray-icon.png) so the
         // browser tab shows our icon. Served from dist/public/favicon.png and
         // referenced in public/index.html's <head>.
@@ -148,6 +160,7 @@ const front: webpack.Configuration = {
     },
     output: {
         filename: 'bundle.js',
+        chunkFilename: '[id].bundle.js?v=[contenthash:12]',
         path: CLIENT_DIST_PATH,
     },
     // Performance budget tuned for this app's footprint (scrcpy stream stack +

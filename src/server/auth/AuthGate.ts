@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
+import * as path from 'path';
 import type { Db } from '../db/Db';
 import { securityHeaders } from '../security/frameGuard';
 import { isAllowlisted, isAuthEnabled, parseCookie, SESSION_COOKIE } from './authState';
@@ -30,8 +31,19 @@ function serveLoginPage(res: ServerResponse): void {
     // credential form, so it is the one page that must never be framed. It previously shipped
     // with neither X-Frame-Options nor CSP, which also let an embed pre-check that reads these
     // headers conclude the server was embeddable when it is not.
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...securityHeaders() });
+    // no-store: the page answers for whatever address was asked for, so a cache must not keep it.
+    res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        ...securityHeaders(),
+    });
     res.end(LOGIN_PAGE_HTML);
+}
+
+/** A script, stylesheet or image: a page cannot use the login form in its place. */
+function isAsset(pathname: string): boolean {
+    const extension = path.extname(pathname).toLowerCase();
+    return extension !== '' && extension !== '.html';
 }
 
 export class AuthGate {
@@ -63,6 +75,15 @@ export class AuthGate {
             if (url.pathname.startsWith('/api/')) {
                 res.writeHead(401, { 'content-type': 'application/json', ...securityHeaders() });
                 res.end(JSON.stringify({ error: 'unauthorized' }));
+            } else if (isAsset(url.pathname)) {
+                // A CDN caches by extension, whatever the content: the login page sent for a
+                // script was kept as that script, for people who had signed in too.
+                res.writeHead(401, {
+                    'content-type': 'text/plain; charset=utf-8',
+                    'cache-control': 'no-store',
+                    ...securityHeaders(),
+                });
+                res.end('Unauthorized');
             } else {
                 // Serve the login page INLINE — never redirect to /login (that would fall through
                 // to the static handler's index.html SPA fallback and leak the gated app shell).

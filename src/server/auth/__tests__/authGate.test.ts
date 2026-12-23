@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeReqRes } from '../../__tests__/helpers/httpMock';
 import { Db } from '../../db/Db';
 import { AuthGate } from '../AuthGate';
@@ -21,8 +21,10 @@ function db(): Db {
 
 async function runGate(gate: AuthGate, method: string, url: string, cookie: string | undefined) {
     const { req, res, getStatus } = makeReqRes(method, url, undefined, cookie ? { cookie } : {});
+    const writeHead = vi.spyOn(res, 'writeHead');
     const handled = await gate.handle(req, res);
-    return { req, res, handled, status: getStatus() };
+    const headers = new Headers((writeHead.mock.calls[0] as unknown[] | undefined)?.[1] as HeadersInit | undefined);
+    return { req, res, handled, status: getStatus(), headers };
 }
 
 describe('AuthGate', () => {
@@ -68,6 +70,28 @@ describe('AuthGate', () => {
         expect(handled).toBe(true);
         expect(status).toBe(200);
     });
+    // A CDN in front of the server caches by extension: the login page answered
+    // for a script was stored as that script, and signing in did not bring it back.
+    it.each(['/', '/embed.html', '/some/route'])('never lets the login page be cached (%s)', async (url) => {
+        const d = db();
+        setAuthEnabled(d, true);
+        const { status, headers } = await runGate(new AuthGate(() => d), 'GET', url, undefined);
+        expect(status).toBe(200);
+        expect(headers.get('content-type')).toContain('text/html');
+        expect(headers.get('cache-control')).toBe('no-store');
+    });
+    it.each(['/bundle.js', '/64.bundle.js?v=1234abcd', '/bundle.css', '/favicon.png'])(
+        '401s an unauthenticated asset instead of answering with the login page (%s)',
+        async (url) => {
+            const d = db();
+            setAuthEnabled(d, true);
+            const { status, handled, headers } = await runGate(new AuthGate(() => d), 'GET', url, undefined);
+            expect(handled).toBe(true);
+            expect(status).toBe(401);
+            expect(headers.get('content-type')).not.toContain('html');
+            expect(headers.get('cache-control')).toBe('no-store');
+        },
+    );
     it('blocks a disabled user even with a valid session cookie (fail-closed)', async () => {
         const d = db();
         setAuthEnabled(d, true);
