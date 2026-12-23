@@ -88,7 +88,7 @@ describe('DropOverlay', () => {
         report({ id: 1, kind: 'done', fileName: 'a.apk' });
         report({ id: 2, kind: 'error', fileName: 'b.apk', message: 'File rỗng' });
         vi.advanceTimersByTime(3_999);
-        expect(rows()).toEqual(['✓ Đã cài a.apk', 'b.apk: File rỗng']);
+        expect(rows()).toEqual(['b.apk: File rỗng', '✓ Đã cài a.apk']);
         vi.advanceTimersByTime(60_000);
         expect(rows()).toEqual(['b.apk: File rỗng']);
         video.querySelector<HTMLButtonElement>('button[aria-label="Đóng"]')!.click();
@@ -98,16 +98,42 @@ describe('DropOverlay', () => {
     it('keeps an earlier error while the same file is tried again', () => {
         report({ id: 1, kind: 'error', fileName: 'a.apk', message: 'Mất kết nối' });
         report({ id: 2, kind: 'uploading', fileName: 'a.apk', percent: 0 });
-        expect(rows()).toEqual(['a.apk: Mất kết nối', 'a.apk: Đang tải 0%']);
+        expect(rows()).toEqual(['a.apk: Đang tải 0%', 'a.apk: Mất kết nối']);
     });
 
     it('says where a file was saved, under the name it got', () => {
-        report({ id: 1, kind: 'queued', fileName: 'ảnh.png' });
-        expect(rows()).toEqual(['ảnh.png: Đang chờ…']);
         report({ id: 1, kind: 'saving', fileName: 'ảnh.png' });
         expect(rows()).toEqual(['ảnh.png: Đang lưu…']);
         report({ id: 1, kind: 'done', fileName: 'ảnh.png', saved: { dir: 'Pictures', name: 'ảnh (1).png' } });
         expect(rows()).toEqual(['✓ Đã lưu ảnh (1).png vào Pictures']);
+        // Longer than an install: the name and folder are news.
+        vi.advanceTimersByTime(14_999);
+        expect(rows()).toHaveLength(1);
+        vi.advanceTimersByTime(1);
+        expect(rows()).toEqual([]);
+    });
+
+    it('keeps the file in progress on top and counts the waiting ones in one line', () => {
+        const files = ['a.png', 'b.png', 'c.png'];
+        for (const [index, fileName] of files.entries()) report({ id: index + 1, kind: 'queued', fileName });
+        expect(rows()).toEqual(['Còn 3 file đang chờ…']);
+        report({ id: 1, kind: 'uploading', fileName: 'a.png', percent: 5 });
+        expect(rows()).toEqual(['a.png: Đang tải 5%', 'Còn 2 file đang chờ…']);
+        report({ id: 1, kind: 'error', fileName: 'a.png', message: 'File rỗng' });
+        report({ id: 2, kind: 'uploading', fileName: 'b.png', percent: 0 });
+        expect(rows()).toEqual(['b.png: Đang tải 0%', 'Còn 1 file đang chờ…', 'a.png: File rỗng']);
+        report({ id: 3, kind: 'uploading', fileName: 'c.png', percent: 0 });
+        expect(rows()).not.toContain('Còn 0 file đang chờ…');
+    });
+
+    it('does not bury the phone under results', () => {
+        for (let id = 1; id <= 30; id++) {
+            const name = `${id}.png`;
+            report({ id, kind: 'uploading', fileName: name, percent: 0 });
+            report({ id, kind: 'done', fileName: name, saved: { dir: 'Pictures', name } });
+        }
+        expect(rows()).toHaveLength(5);
+        expect(rows()[0]).toContain('30.png');
     });
 
     it('shows a file name as text, never as markup', () => {
@@ -129,6 +155,9 @@ describe('DropOverlay', () => {
         expect(rule('.stream-drop-overlay')).toContain('pointer-events: none');
         // A long message must not widen the picture's grid cell, and the window with it.
         expect(rule('.stream-drop-overlay')).toContain('contain: size');
+        // Too many errors for the picture: the newest shows, the rest scroll.
+        expect(rule('.stream-drop-overlay')).toContain('justify-content: safe center');
+        expect(rule('.stream-drop-overlay')).toContain('overflow-y: auto');
         expect(rule('.stream-drop-row > button')).toContain('pointer-events: auto');
     });
 });

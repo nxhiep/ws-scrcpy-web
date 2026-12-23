@@ -132,7 +132,8 @@
 }
 
 /* Dropping files on the picture. The phone may be asking for a confirmation
- * underneath, so only the close button takes the pointer. */
+ * underneath, so only errors and their close button take the pointer: a list
+ * of them longer than the picture has to scroll. */
 .stream-drop-overlay {
     grid-area: 1 / 1;
     place-self: stretch;
@@ -142,9 +143,10 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
     gap: 0.4rem;
     min-width: 0;
+    overflow-y: auto;
     padding: 0.75rem;
     pointer-events: none;
     font-size: 0.85rem;
@@ -153,6 +155,7 @@
 .stream-drop-hint,
 .stream-drop-row {
     box-sizing: border-box;
+    flex-shrink: 0;
     max-width: 100%;
     padding: 0.6rem 1rem;
     border: 1px solid var(--info-color);
@@ -174,6 +177,7 @@
 
 .stream-drop-row.error {
     display: flex;
+    pointer-events: auto;
     gap: 0.6rem;
     border-color: var(--warning-color);
     text-align: left;

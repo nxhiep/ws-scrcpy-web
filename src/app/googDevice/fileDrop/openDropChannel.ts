@@ -25,10 +25,11 @@ const KEEP_BUSY_MS = 30_000;
 /** The page's shared multiplex socket, opened the way ManagerClient opens it. */
 function rootSocket(url: string): Multiplexer {
     const existing = ManagerClient.sockets.get(url);
-    if (existing) return existing;
+    // One that is on its way out stays listed until the other side has answered.
+    if (existing && existing.ws.readyState <= existing.OPEN) return existing;
     const ws = new WebSocket(url);
     ws.addEventListener('close', () => {
-        ManagerClient.sockets.delete(url);
+        if (ManagerClient.sockets.get(url) === root) ManagerClient.sockets.delete(url);
     });
     const root = Multiplexer.wrap(ws);
     root.on('empty', () => {

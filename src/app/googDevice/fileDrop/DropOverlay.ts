@@ -1,12 +1,13 @@
 import { DragAndDropHandler, type DragEventListener } from '../DragAndDropHandler';
 import type { DropQueue, DropState } from './DropQueue';
 
-const DONE_VISIBLE_MS = 4_000;
+const INSTALLED_VISIBLE_MS = 4_000;
+/** Longer: the row is the only place that says where the file went. */
+const SAVED_VISIBLE_MS = 15_000;
+const MAX_DONE_ROWS = 5;
 
-function stateText(state: DropState): string {
+function stateText(state: Exclude<DropState, { kind: 'queued' }>): string {
     switch (state.kind) {
-        case 'queued':
-            return `${state.fileName}: Đang chờ…`;
         case 'uploading':
             return `${state.fileName}: Đang tải ${state.percent}%`;
         case 'installing':
@@ -20,12 +21,22 @@ function stateText(state: DropState): string {
     }
 }
 
+function createRow(): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'stream-drop-row';
+    row.appendChild(document.createElement('span'));
+    return row;
+}
+
 /** Drop files on the live picture to install (APK) or save them; progress and results show over the picture. */
 export class DropOverlay implements DragEventListener {
     private readonly element = document.createElement('div');
     private readonly hint = document.createElement('div');
     /** The row of each file still in progress; finished rows are on their own. */
     private readonly active = new Map<number, HTMLElement>();
+    /** Files not started yet share one row: thirty photos would cover the phone. */
+    private readonly waiting = new Set<number>();
+    private readonly waitingRow = createRow();
     private readonly queue: Pick<DropQueue, 'add' | 'dispose'>;
     /** Entering a child fires before leaving its parent, so count instead of toggling. */
     private entered = 0;
@@ -76,23 +87,37 @@ export class DropOverlay implements DragEventListener {
     }
 
     private show(state: DropState): void {
+        if (state.kind === 'queued') this.waiting.add(state.id);
+        else this.waiting.delete(state.id);
+        this.showWaiting();
+        if (state.kind === 'queued') return;
         const row = this.active.get(state.id) ?? this.addRow();
         row.className = `stream-drop-row ${state.kind}`;
         // A file name is somebody else's text: never markup.
         row.querySelector('span')!.textContent = stateText(state);
         if (state.kind === 'done' || state.kind === 'error') {
             this.active.delete(state.id);
-            if (state.kind === 'done') setTimeout(() => row.remove(), DONE_VISIBLE_MS);
-            else row.appendChild(this.closeButton(row));
+            if (state.kind === 'done') {
+                setTimeout(() => row.remove(), state.saved ? SAVED_VISIBLE_MS : INSTALLED_VISIBLE_MS);
+                const done = this.element.querySelectorAll('.stream-drop-row.done');
+                for (const old of [...done].slice(MAX_DONE_ROWS)) old.remove();
+            } else row.appendChild(this.closeButton(row));
         } else {
             this.active.set(state.id, row);
         }
     }
 
+    private showWaiting(): void {
+        this.waitingRow.querySelector('span')!.textContent = `Còn ${this.waiting.size} file đang chờ…`;
+        if (!this.waiting.size) this.waitingRow.remove();
+        else if (!this.waitingRow.isConnected) this.hint.after(this.waitingRow);
+    }
+
+    /** On top, where it stays in sight however many results are below. */
     private addRow(): HTMLElement {
-        const row = document.createElement('div');
-        row.appendChild(document.createElement('span'));
-        this.element.appendChild(row);
+        const row = createRow();
+        this.hint.after(row);
+        if (this.waitingRow.isConnected) row.after(this.waitingRow);
         return row;
     }
 

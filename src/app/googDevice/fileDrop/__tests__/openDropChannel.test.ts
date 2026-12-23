@@ -174,6 +174,23 @@ describe('openDropChannel', () => {
         await expect(opening).rejects.toThrow(/^Mất kết nối$/);
     });
 
+    it('connects anew while the socket it closed is still closing', async () => {
+        const first = await connected();
+        const closing = LoopSocket.last;
+        // A real socket reports its end only after the other side has answered.
+        closing.close = () => {
+            closing.readyState = 2;
+        };
+        first.dispose();
+        await waitFor(() => expect(closing.readyState).toBe(2));
+        const second = await connected();
+        expect(LoopSocket.last).not.toBe(closing);
+        closing.fail(1000);
+        await expect(second.push(apk(), () => {})).resolves.toBeUndefined();
+        expect([...ManagerClient.sockets.values()]).toHaveLength(1);
+        second.dispose();
+    });
+
     it('reuses the page socket and leaves it open for its other users', async () => {
         const first = await connected();
         const root = [...ManagerClient.sockets.values()][0]!;

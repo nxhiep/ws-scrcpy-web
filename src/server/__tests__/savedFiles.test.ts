@@ -43,6 +43,8 @@ describe('saveToPhone', () => {
     const shell = vi.fn();
     const push = vi.fn();
     const adb = { shell, push } as unknown as AdbClient;
+    const log = () => fs.readFileSync(path.join(root, 'log'), 'utf8');
+    const setSdk = (sdk: number) => fs.writeFileSync(path.join(root, 'sdk'), String(sdk));
     const onPhone = (file: string) => path.join(root, 'sdcard', file);
 
     beforeEach(() => {
@@ -50,11 +52,23 @@ describe('saveToPhone', () => {
         local = path.join(root, 'upload');
         fs.writeFileSync(local, 'new');
         fs.mkdirSync(onPhone(''));
+        fs.mkdirSync(path.join(root, 'bin'));
+        // content exits with 0 even when the provider refuses, as Android's does.
+        for (const [name, script] of [
+            ['getprop', `cat '${root}/sdk'`],
+            ['content', `echo "content $*" >> '${root}/log'`],
+            ['am', `echo "am $*" >> '${root}/log'`],
+            // Android's find also prints what it deletes.
+            ['find', `${execFileSync('which', ['find'], { encoding: 'utf8' }).trim()} "$@" -print`],
+        ] as const) {
+            fs.writeFileSync(path.join(root, 'bin', name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        }
+        setSdk(34);
         shell.mockReset().mockImplementation(async (_serial: string, command: string) => {
-            if (/^(content|am) /.test(command)) return '';
             return execFileSync('sh', ['-c', command.replaceAll('/sdcard/', onPhone('/'))], {
                 encoding: 'utf8',
                 stdio: 'pipe',
+                env: { ...process.env, PATH: `${root}/bin:${process.env['PATH']}` },
             }).trim();
         });
         push.mockReset().mockImplementation(async (_serial: string, from: string, to: string) => {
@@ -102,10 +116,48 @@ describe('saveToPhone', () => {
     it('asks Android to index the file, and is saved even if that fails', async () => {
         const run = shell.getMockImplementation()!;
         shell.mockImplementation(async (serial: string, command: string) => {
-            if (/^(content|am) /.test(command)) throw new Error('no such method');
+            if (command.includes('scan_file')) throw new Error('no such method');
             return run(serial, command);
         });
         await expect(saveToPhone(adb, 'SER', local, 'x.png')).resolves.toMatchObject({ name: 'x.png' });
         expect(shell.mock.calls.some(([, command]) => command.includes('scan_file'))).toBe(true);
+    });
+
+    it('asks in the way the Android version understands', async () => {
+        await saveToPhone(adb, 'SER', local, 'a#1.png');
+        expect(log()).toMatch(/^content call .*--method scan_file .*Pictures\/a#1\.png\n$/);
+        fs.rmSync(path.join(root, 'log'));
+        setSdk(29);
+        await saveToPhone(adb, 'SER', local, 'b#1.png');
+        expect(log()).toMatch(/^am broadcast .*MEDIA_SCANNER_SCAN_FILE .*Pictures\/b%231\.png\n$/);
+    });
+
+    it('never opens the name on the phone for a file another browser saved meanwhile', async () => {
+        // adb deletes its target before writing: the reserved name must not be it.
+        push.mockImplementation(async (_serial: string, _from: string, to: string) => {
+            expect(to).not.toBe('/sdcard/Download/x.pdf');
+            expect(fs.existsSync(onPhone('Download/x.pdf'))).toBe(true);
+            fs.writeFileSync(onPhone('Download/x.pdf'), 'theirs');
+            throw new Error('adb failed');
+        });
+        await expect(saveToPhone(adb, 'SER', local, 'x.pdf')).rejects.toThrow('SAVE_FAILED');
+        expect(fs.readFileSync(onPhone('Download/x.pdf'), 'utf8')).toBe('theirs');
+        expect(fs.readdirSync(onPhone('Download'))).toEqual(['x.pdf']);
+    });
+
+    it('clears what an unplugged phone was left with, days later', async () => {
+        fs.mkdirSync(onPhone('Download'));
+        push.mockImplementationOnce(async (_serial: string, from: string, to: string) => {
+            fs.copyFileSync(from, to.replace('/sdcard/', onPhone('/')));
+            shell.mockRejectedValueOnce(new Error('device not found'));
+            throw new Error('device not found');
+        });
+        await expect(saveToPhone(adb, 'SER', local, 'x.pdf')).rejects.toThrow('SAVE_FAILED');
+        const old = new Date(Date.now() - 3 * 86_400_000);
+        for (const name of fs.readdirSync(onPhone('Download'))) fs.utimesSync(onPhone(`Download/${name}`), old, old);
+        fs.writeFileSync(onPhone('Download/.mine'), 'old');
+        fs.utimesSync(onPhone('Download/.mine'), old, old);
+        await saveToPhone(adb, 'SER', local, 'y.pdf');
+        expect(fs.readdirSync(onPhone('Download')).filter((name) => name.startsWith('.'))).toEqual(['.mine']);
     });
 });

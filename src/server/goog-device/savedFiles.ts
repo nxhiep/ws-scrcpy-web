@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import type { SavedFile } from '../../common/SavedFile';
 import type { AdbClient } from '../AdbClient';
 import { Logger } from '../Logger';
@@ -10,6 +11,9 @@ const FOLDERS: [dir: string, extensions: RegExp][] = [
 
 /** Android allows 255 bytes; this leaves room for " (999)". */
 const MAX_NAME_BYTES = 240;
+
+/** What a file is called on the phone until all of it is there. */
+const PARTIAL_PREFIX = '.ws-scrcpy-drop-';
 
 function splitName(name: string): [base: string, extension: string] {
     const dot = name.lastIndexOf('.');
@@ -36,14 +40,16 @@ export function phoneTarget(clientName: string): SavedFile {
 
 /**
  * Create an empty file under the first free name, so that nothing already on
- * the phone, nor another drop happening now, can be overwritten by the push.
+ * the phone, nor another drop happening now, can be overwritten.
  */
 async function reserve(adb: AdbClient, serial: string, { dir, name }: SavedFile): Promise<string> {
     const [base, extension] = splitName(name);
     const folder = shArg(`/sdcard/${dir}/`);
     const taken = await adb.shell(
         serial,
-        `mkdir -p ${folder} || exit 1; set -C; n=0; while [ $n -lt 1000 ]; do ` +
+        `mkdir -p ${folder} || exit 1; ` +
+            // Left behind when a phone was unplugged in the middle of a push.
+            `find ${folder} -maxdepth 1 -name '${PARTIAL_PREFIX}*' -mtime +1 -delete >/dev/null 2>&1; set -C; n=0; while [ $n -lt 1000 ]; do ` +
             `if [ $n = 0 ]; then s=; else s=" ($n)"; fi; ` +
             `f=${folder}${shArg(base)}"$s"${shArg(extension)}; ` +
             `if [ ! -e "$f" ]; then if ( : > "$f" ); then echo $n; exit 0; elif [ ! -e "$f" ]; then exit 1; fi; fi; ` +
@@ -59,9 +65,11 @@ async function index(adb: AdbClient, serial: string, devicePath: string): Promis
     try {
         await adb.shell(
             serial,
-            // The provider call is Android 11+; the broadcast is what older versions listen to.
-            `content call --uri content://media/ --method scan_file --arg ${shArg(devicePath)} || ` +
-                `am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${shArg(`file://${encodeURI(devicePath)}`)}`,
+            // By version, because content exits with 0 even when the provider refuses.
+            'if [ "$(getprop ro.build.version.sdk)" -ge 30 ]; ' +
+                `then content call --uri content://media/ --method scan_file --arg ${shArg(devicePath)}; ` +
+                'else am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE ' +
+                `-d ${shArg(`file://${encodeURI(devicePath).replaceAll('#', '%23')}`)}; fi`,
         );
     } catch (error) {
         Logger.for('SavedFiles').warn(`media scan failed (${serial}):`, (error as Error).message);
@@ -85,16 +93,24 @@ export async function saveToPhone(
     clientName: string,
 ): Promise<SavedFile> {
     const { dir, name: wanted } = phoneTarget(clientName);
+    // adb deletes its target before writing it, which would free the reserved
+    // name for another drop: push next to it, then move into place.
+    const partial = `/sdcard/${dir}/${PARTIAL_PREFIX}${randomUUID()}`;
     let devicePath = '';
     try {
         const name = await reserve(adb, serial, { dir, name: wanted });
         devicePath = `/sdcard/${dir}/${name}`;
-        await adb.push(serial, localPath, devicePath);
+        await adb.push(serial, localPath, partial);
+        await adb.shell(serial, `mv -f ${partial} ${shArg(devicePath)}`);
         await index(adb, serial, devicePath);
         return { dir, name };
     } catch (error) {
         Logger.for('SavedFiles').error(`save failed (${serial}):`, (error as Error).message);
-        if (devicePath) await adb.shell(serial, `rm -f ${shArg(devicePath)}`).catch(() => {});
+        if (devicePath) {
+            const file = shArg(devicePath);
+            // Only a name that is still just reserved is ours to give back.
+            await adb.shell(serial, `rm -f ${partial}; [ -s ${file} ] || rm -f ${file}`).catch(() => {});
+        }
         throw new Error(failureCode(error));
     }
 }
