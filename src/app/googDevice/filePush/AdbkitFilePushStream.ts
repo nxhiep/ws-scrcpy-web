@@ -21,8 +21,10 @@ export class AdbkitFilePushStream extends FilePushStream {
     constructor(
         private readonly socket: Multiplexer,
         private readonly fileListingClient: FilePushTarget,
-        /** What the server does with each upload: SEND stores it, INST installs it. */
+        /** What the server does with each upload: SEND stores it, INST installs it, SAVE picks the place. */
         private readonly command: string = Protocol.SEND,
+        /** Gets the JSON a SAVE answer carries, before the answer itself is emitted. */
+        private readonly onDetail?: (detail: string) => void,
     ) {
         super();
     }
@@ -79,6 +81,8 @@ export class AdbkitFilePushStream extends FilePushStream {
                 this.channels.set(responseId, channel);
                 pushId = responseId;
             }
+            const detail = new Uint8Array(event.data as ArrayBuffer).subarray(3);
+            if (detail.length) this.onDetail?.(new TextDecoder().decode(detail));
             this.emit('response', { id: responseId, code });
         };
         const onClose = (event: CloseEvent): void => {

@@ -1,15 +1,23 @@
 import Protocol from '../../../common/AdbProtocol';
+import type { SavedFile } from '../../../common/SavedFile';
 import { Multiplexer } from '../../../packages/multiplexer/Multiplexer';
 import { ManagerClient } from '../../client/ManagerClient';
 import { attachFsChannelKeepAlive } from '../client/fsChannelKeepAlive';
 import { buildFslsInitData, buildMultiplexUrl, type MultiplexUrlParams } from '../client/multiplexConnection';
 import { AdbkitFilePushStream } from '../filePush/AdbkitFilePushStream';
 import FilePushHandler, { type PushUpdateParams } from '../filePush/FilePushHandler';
-import type { ApkPusher } from './ApkInstallQueue';
-import { CONNECTION_LOST, CONNECTION_LOST_INSTALLING, describeInstallError } from './installMessages';
+import { type FilePusher, isApk } from './DropQueue';
+import {
+    CONNECTION_LOST,
+    CONNECTION_LOST_INSTALLING,
+    CONNECTION_LOST_SAVING,
+    describeInstallError,
+    describeSaveError,
+} from './dropMessages';
 
 /**
- * An install can wait minutes for a tap on the phone with nothing to send, and
+ * An install can wait minutes for a tap on the phone with nothing to send, a
+ * large file takes a while to reach the phone, and
  * a proxy in between (Cloudflare: 100 s) drops a WebSocket that stays silent.
  */
 const KEEP_BUSY_MS = 30_000;
@@ -39,8 +47,8 @@ function openFileChannel(root: Multiplexer, udid: string): Multiplexer {
     }
 }
 
-/** Connect to the device's file channel, ready to upload APKs that the server installs. */
-export async function openApkChannel(udid: string, params: MultiplexUrlParams): Promise<ApkPusher> {
+/** Connect to the device's file channel, ready to upload files: APKs to install, others to save. */
+export async function openDropChannel(udid: string, params: MultiplexUrlParams): Promise<FilePusher> {
     const fsChannel = openFileChannel(rootSocket(buildMultiplexUrl(params)), udid);
     const detachKeepAlive = attachFsChannelKeepAlive(fsChannel);
 
@@ -57,16 +65,25 @@ export async function openApkChannel(udid: string, params: MultiplexUrlParams): 
         fsChannel.addEventListener('close', () => reject(new Error(CONNECTION_LOST)));
     });
 
-    // The handler listens for drops on the element it is given. This one is
-    // never in the page: only its chunked upload is wanted here.
-    const handler = new FilePushHandler(
-        document.createElement('div'),
-        // The server names the file itself; the path only has to be a valid one.
-        new AdbkitFilePushStream(fsChannel, { getPath: () => '/' }, Protocol.INST),
-    );
+    let saved: SavedFile | undefined;
+    const uploader = (command: string): FilePushHandler =>
+        new FilePushHandler(
+            // The handler listens for drops on the element it is given. This one is
+            // never in the page: only its chunked upload is wanted here.
+            document.createElement('div'),
+            // The server names the file itself; the path only has to be a valid one.
+            new AdbkitFilePushStream(fsChannel, { getPath: () => '/' }, command, (detail) => {
+                saved = JSON.parse(detail) as SavedFile;
+            }),
+        );
+    const installer = uploader(Protocol.INST);
+    const saver = uploader(Protocol.SAVE);
 
-    const push = (file: File, onProgress: (percent: number) => void): Promise<void> =>
+    const push = (file: File, onProgress: (percent: number) => void): Promise<SavedFile | undefined> =>
         new Promise((resolve, reject) => {
+            const apk = isApk(file);
+            const handler = apk ? installer : saver;
+            saved = undefined;
             if (lost) {
                 reject(new Error(CONNECTION_LOST));
                 return;
@@ -78,9 +95,12 @@ export async function openApkChannel(udid: string, params: MultiplexUrlParams): 
                 handler.removeEventListener(listener);
                 fail = undefined;
                 if (error) reject(error);
-                else resolve();
+                else resolve(saved);
             };
-            fail = () => settle(new Error(sent ? CONNECTION_LOST_INSTALLING : CONNECTION_LOST));
+            fail = () => {
+                const delivering = apk ? CONNECTION_LOST_INSTALLING : CONNECTION_LOST_SAVING;
+                settle(new Error(sent ? delivering : CONNECTION_LOST));
+            };
             const listener = {
                 onDragEnter: () => false,
                 onDragLeave: () => false,
@@ -88,7 +108,7 @@ export async function openApkChannel(udid: string, params: MultiplexUrlParams): 
                 onError: () => fail?.(),
                 onFilePushUpdate: ({ progress, error, finished, message }: PushUpdateParams) => {
                     if (error) {
-                        settle(new Error(describeInstallError(message)));
+                        settle(new Error(apk ? describeInstallError(message) : describeSaveError(message)));
                     } else if (finished) {
                         settle();
                     } else {
@@ -104,7 +124,8 @@ export async function openApkChannel(udid: string, params: MultiplexUrlParams): 
     return {
         push,
         dispose: () => {
-            handler.release();
+            installer.release();
+            saver.release();
             detachKeepAlive();
             fsChannel.close();
         },

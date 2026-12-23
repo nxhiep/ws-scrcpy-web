@@ -1,6 +1,11 @@
-# Fork của ws-scrcpy-web: kéo-thả APK
+# Fork của ws-scrcpy-web: kéo-thả file
 
-Khác bản gốc [bilbospocketses/ws-scrcpy-web](https://github.com/bilbospocketses/ws-scrcpy-web) một điểm: **thả file `.apk` vào màn hình đang chiếu thì app được cài lên điện thoại** (`adb install -r`, giữ dữ liệu app). Mã chính ở `src/app/googDevice/apkInstall/`.
+Khác bản gốc [bilbospocketses/ws-scrcpy-web](https://github.com/bilbospocketses/ws-scrcpy-web) một điểm: **thả file vào màn hình đang chiếu**.
+
+- File `.apk`: cài lên điện thoại (`adb install -r`, giữ dữ liệu app).
+- File khác: lưu vào điện thoại. Ảnh vào `Pictures`, video vào `Movies`, còn lại vào `Download`. Trùng tên thì thêm số, không ghi đè.
+
+Mã chính ở `src/app/googDevice/fileDrop/` và `src/server/goog-device/savedFiles.ts`.
 
 Nhánh dùng là `apk`. Nhánh `main` là bản chụp của bản gốc lúc fork, không dùng.
 

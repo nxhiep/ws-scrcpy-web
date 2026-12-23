@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeInstallError } from '../installMessages';
+import { describeInstallError, describeSaveError } from '../dropMessages';
 
 describe('describeInstallError', () => {
     it.each([
@@ -24,5 +24,16 @@ describe('describeInstallError', () => {
         ['adb: device offline', 'Không cài được.'],
     ])('explains %s and keeps the code', (reason, sentence) => {
         expect(describeInstallError(reason)).toBe(`${sentence} [${reason}]`);
+    });
+});
+
+describe('describeSaveError', () => {
+    it.each([
+        ['PHONE_NO_SPACE', 'Điện thoại hết bộ nhớ. [PHONE_NO_SPACE]'],
+        ['No space', 'Server hết chỗ chứa file tạm. [No space]'],
+        ['SAVE_FAILED', 'Không lưu được. [SAVE_FAILED]'],
+        ['Cannot read file: gone', 'Không đọc được file. Nếu là thư mục, hãy nén lại trước. [gone]'],
+    ])('explains %s', (reason, sentence) => {
+        expect(describeSaveError(reason)).toBe(sentence);
     });
 });

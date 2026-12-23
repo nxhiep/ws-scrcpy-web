@@ -124,7 +124,7 @@ jobs:
           sha256sum linux-final/*.AppImage linux-final/*.nupkg linux-final/source.tar.gz | tee SHA256SUMS
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "v$VERSION" \
-            --notes "Upstream [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) plus installing an APK by dropping it on the live screen. Linux x86_64 only. The full source of this build is source.tar.gz." \
+            --notes "Upstream [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) plus dropping files on the live screen: an APK is installed, anything else is saved on the phone. Linux x86_64 only. The full source of this build is source.tar.gz." \
             linux-final/* SHA256SUMS
 
   report:

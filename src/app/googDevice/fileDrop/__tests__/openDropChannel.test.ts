@@ -7,9 +7,10 @@ vi.mock('../../../../server/Config', () => ({ Config: { getInstance: () => ({ ad
 import { Multiplexer } from '../../../../packages/multiplexer/Multiplexer';
 import { AdbClient } from '../../../../server/AdbClient';
 import { FileListing } from '../../../../server/goog-device/mw/FileListing';
+import * as savedFiles from '../../../../server/goog-device/savedFiles';
 import { waitFor } from '../../../../testSupport/waitFor';
 import { ManagerClient } from '../../../client/ManagerClient';
-import { openApkChannel } from '../openApkChannel';
+import { openDropChannel } from '../openDropChannel';
 
 /** Two ends of an in-memory WebSocket, so the real client talks to the real server code. */
 class LoopSocket extends EventTarget {
@@ -54,7 +55,7 @@ class LoopSocket extends EventTarget {
 }
 let fsChannel: Multiplexer;
 
-describe('openApkChannel', () => {
+describe('openDropChannel', () => {
     const install = vi.spyOn(AdbClient.prototype, 'install');
     const push = vi.spyOn(AdbClient.prototype, 'push');
     beforeEach(() => {
@@ -77,7 +78,7 @@ describe('openApkChannel', () => {
         vi.unstubAllGlobals();
     });
     async function connected() {
-        const opening = openApkChannel('SER', {});
+        const opening = openDropChannel('SER', {});
         LoopSocket.last.connect();
         return opening;
     }
@@ -91,6 +92,39 @@ describe('openApkChannel', () => {
         expect(push).not.toHaveBeenCalled();
         expect(progress[progress.length - 1]).toBe(100);
         pusher.dispose();
+    });
+
+    it('has any other file saved, and learns where', async () => {
+        const save = vi.spyOn(savedFiles, 'saveToPhone').mockResolvedValue({ dir: 'Pictures', name: 'ảnh (1).png' });
+        const pusher = await connected();
+        await expect(pusher.push(new File(['PNG'], 'ảnh.png'), () => {})).resolves.toEqual({
+            dir: 'Pictures',
+            name: 'ảnh (1).png',
+        });
+        expect(save).toHaveBeenCalledWith(expect.any(AdbClient), 'SER', expect.any(String), '/ảnh.png');
+        await expect(pusher.push(apk(), () => {})).resolves.toBeUndefined();
+        expect(install).toHaveBeenCalledTimes(1);
+
+        save.mockRejectedValueOnce(new Error('PHONE_NO_SPACE'));
+        await expect(pusher.push(new File(['PNG'], 'b.png'), () => {})).rejects.toThrow('Điện thoại hết bộ nhớ.');
+        pusher.dispose();
+    });
+
+    it('says the phone may have the file when the socket ends while it is saved', async () => {
+        let saved = () => {};
+        const save = vi
+            .spyOn(savedFiles, 'saveToPhone')
+            .mockImplementation(
+                () => new Promise((resolve) => (saved = () => resolve({ dir: 'Download', name: 'a' }))),
+            );
+        const pusher = await connected();
+        const outcome = expect(pusher.push(new File(['x'], 'a.pdf'), () => {})).rejects.toThrow(
+            /^Mất kết nối khi đang lưu\. Kiểm tra trên điện thoại\.$/,
+        );
+        await waitFor(() => expect(save).toHaveBeenCalled());
+        LoopSocket.last.fail();
+        await outcome;
+        saved();
     });
 
     it('explains an install failure and can push again', async () => {
@@ -127,13 +161,15 @@ describe('openApkChannel', () => {
     it('fails a file the browser cannot read instead of waiting forever', async () => {
         const pusher = await connected();
         vi.spyOn(Response.prototype, 'blob').mockRejectedValueOnce(new Error('gone'));
-        await expect(pusher.push(apk(), () => {})).rejects.toThrow('Không đọc được file. [gone]');
+        await expect(pusher.push(apk(), () => {})).rejects.toThrow(
+            'Không đọc được file. Nếu là thư mục, hãy nén lại trước. [gone]',
+        );
         expect(install).not.toHaveBeenCalled();
         pusher.dispose();
     });
 
     it('rejects when the socket never opens', async () => {
-        const opening = openApkChannel('SER', {});
+        const opening = openDropChannel('SER', {});
         LoopSocket.last.fail();
         await expect(opening).rejects.toThrow(/^Mất kết nối$/);
     });
@@ -144,7 +180,7 @@ describe('openApkChannel', () => {
         root.createChannel(new TextEncoder().encode('OTHR'));
         const socket = LoopSocket.last;
         first.dispose();
-        const second = await openApkChannel('SER', {});
+        const second = await openDropChannel('SER', {});
         expect(LoopSocket.last).toBe(socket);
         second.dispose();
         await new Promise((resolve) => setTimeout(resolve, 0));

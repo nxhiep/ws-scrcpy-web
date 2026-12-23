@@ -1,12 +1,7 @@
+import type { SavedFile } from '../../common/SavedFile';
 import type { AdbClient } from '../AdbClient';
 import { Logger } from '../Logger';
 import { shArg } from '../security/deviceInput';
-
-/** Where a dropped file ended up: a folder under /sdcard, and the name it got there. */
-export interface SavedFile {
-    dir: string;
-    name: string;
-}
 
 const FOLDERS: [dir: string, extensions: RegExp][] = [
     ['Pictures', /^\.(jpe?g|png|gif|webp|heic|heif|bmp|avif)$/i],

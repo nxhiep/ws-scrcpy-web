@@ -1,38 +1,42 @@
 import { DragAndDropHandler, type DragEventListener } from '../DragAndDropHandler';
-import type { ApkInstallQueue, ApkInstallState } from './ApkInstallQueue';
+import type { DropQueue, DropState } from './DropQueue';
 
 const DONE_VISIBLE_MS = 4_000;
 
-function stateText(state: ApkInstallState): string {
+function stateText(state: DropState): string {
     switch (state.kind) {
+        case 'queued':
+            return `${state.fileName}: Đang chờ…`;
         case 'uploading':
             return `${state.fileName}: Đang tải ${state.percent}%`;
         case 'installing':
             return `${state.fileName}: Đang cài…`;
+        case 'saving':
+            return `${state.fileName}: Đang lưu…`;
         case 'done':
-            return `✓ Đã cài ${state.fileName}`;
+            return state.saved ? `✓ Đã lưu ${state.saved.name} vào ${state.saved.dir}` : `✓ Đã cài ${state.fileName}`;
         case 'error':
             return `${state.fileName}: ${state.message}`;
     }
 }
 
-/** Drop an APK on the live picture to install it; progress and results show over the picture. */
-export class ApkDropOverlay implements DragEventListener {
+/** Drop files on the live picture to install (APK) or save them; progress and results show over the picture. */
+export class DropOverlay implements DragEventListener {
     private readonly element = document.createElement('div');
     private readonly hint = document.createElement('div');
     /** The row of each file still in progress; finished rows are on their own. */
-    private readonly active = new Map<string, HTMLElement>();
-    private readonly queue: Pick<ApkInstallQueue, 'add' | 'dispose'>;
+    private readonly active = new Map<number, HTMLElement>();
+    private readonly queue: Pick<DropQueue, 'add' | 'dispose'>;
     /** Entering a child fires before leaving its parent, so count instead of toggling. */
     private entered = 0;
 
     constructor(
         private readonly video: HTMLElement,
-        createQueue: (onState: (state: ApkInstallState) => void) => Pick<ApkInstallQueue, 'add' | 'dispose'>,
+        createQueue: (onState: (state: DropState) => void) => Pick<DropQueue, 'add' | 'dispose'>,
     ) {
-        this.element.className = 'stream-apk-overlay';
-        this.hint.className = 'stream-apk-hint';
-        this.hint.textContent = 'Thả APK để cài';
+        this.element.className = 'stream-drop-overlay';
+        this.hint.className = 'stream-drop-hint';
+        this.hint.textContent = 'Thả để cài APK hoặc lưu file';
         this.hint.hidden = true;
         this.element.appendChild(this.hint);
         video.appendChild(this.element);
@@ -71,17 +75,17 @@ export class ApkDropOverlay implements DragEventListener {
         this.hint.hidden = count === 0;
     }
 
-    private show(state: ApkInstallState): void {
-        const row = this.active.get(state.fileName) ?? this.addRow();
-        row.className = `stream-apk-row ${state.kind}`;
+    private show(state: DropState): void {
+        const row = this.active.get(state.id) ?? this.addRow();
+        row.className = `stream-drop-row ${state.kind}`;
         // A file name is somebody else's text: never markup.
         row.querySelector('span')!.textContent = stateText(state);
         if (state.kind === 'done' || state.kind === 'error') {
-            this.active.delete(state.fileName);
+            this.active.delete(state.id);
             if (state.kind === 'done') setTimeout(() => row.remove(), DONE_VISIBLE_MS);
             else row.appendChild(this.closeButton(row));
         } else {
-            this.active.set(state.fileName, row);
+            this.active.set(state.id, row);
         }
     }
 

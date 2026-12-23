@@ -12,7 +12,7 @@
  * - The overlay tokens (--controls-bg-color, --text-color, --warning-color,
  *   --info-color, --button-text-color, --button-border-color, --main-bg-color)
  *   are app-wide and canonically live in app.css. They are copied here, with app.css's values, because the locked
- *   notice, the clipboard prompt and the APK drop overlay over the video use them
+ *   notice, the clipboard prompt and the file drop overlay over the video use them
  *   and embed.html has no app.css to supply them. On app.css pages its own
  *   definitions come later with the same values, so nothing changes there.
  *   design-tokens.test.ts holds the two copies equal in both themes.
@@ -131,9 +131,9 @@
     display: none;
 }
 
-/* Dropping an APK on the picture. The phone may be asking for a confirmation
+/* Dropping files on the picture. The phone may be asking for a confirmation
  * underneath, so only the close button takes the pointer. */
-.stream-apk-overlay {
+.stream-drop-overlay {
     grid-area: 1 / 1;
     place-self: stretch;
     /* A long message must not widen the cell, and the window with it. */
@@ -150,8 +150,8 @@
     font-size: 0.85rem;
 }
 
-.stream-apk-hint,
-.stream-apk-row {
+.stream-drop-hint,
+.stream-drop-row {
     box-sizing: border-box;
     max-width: 100%;
     padding: 0.6rem 1rem;
@@ -163,23 +163,23 @@
     overflow-wrap: anywhere;
 }
 
-.stream-apk-hint {
+.stream-drop-hint {
     border-style: dashed;
     font-size: 1rem;
 }
 
-.stream-apk-hint[hidden] {
+.stream-drop-hint[hidden] {
     display: none;
 }
 
-.stream-apk-row.error {
+.stream-drop-row.error {
     display: flex;
     gap: 0.6rem;
     border-color: var(--warning-color);
     text-align: left;
 }
 
-.stream-apk-row > button {
+.stream-drop-row > button {
     align-self: flex-start;
     padding: 0;
     border: 0;

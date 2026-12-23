@@ -24,10 +24,10 @@ import Size from '../../Size';
 import Util from '../../Util';
 import { html } from '../../ui/HtmlTag';
 import VideoSettings from '../../VideoSettings';
-import { ApkDropOverlay } from '../apkInstall/ApkDropOverlay';
-import { ApkInstallQueue } from '../apkInstall/ApkInstallQueue';
-import { openApkChannel } from '../apkInstall/openApkChannel';
 import DeviceMessage from '../DeviceMessage';
+import { DropOverlay } from '../fileDrop/DropOverlay';
+import { DropQueue } from '../fileDrop/DropQueue';
+import { openDropChannel } from '../fileDrop/openDropChannel';
 import { type KeyEventListener, KeyInputHandler } from '../KeyInputHandler';
 import { GoogToolBox } from '../toolbox/GoogToolBox';
 import { UhidKeyboardHandler } from '../UhidKeyboardHandler';
@@ -483,7 +483,7 @@ export class StreamClientScrcpy
             this.audioPlayer = undefined;
             if (this.player) this.player.stop();
             this.clipboardPrompt.dispose();
-            apkDrop.dispose();
+            fileDrop.dispose();
         };
 
         this.stopFn = () => stop();
@@ -505,9 +505,9 @@ export class StreamClientScrcpy
         video.appendChild(this.clipboardPrompt.element);
         video.appendChild(this.lockedNotice);
         deviceView.appendChild(video);
-        const apkDrop = new ApkDropOverlay(
+        const fileDrop = new DropOverlay(
             video,
-            (onState) => new ApkInstallQueue(() => openApkChannel(udid, this.params), onState),
+            (onState) => new DropQueue(() => openDropChannel(udid, this.params), onState),
         );
         player.setParent(video);
         player.pause();

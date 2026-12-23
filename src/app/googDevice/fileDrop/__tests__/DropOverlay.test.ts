@@ -2,8 +2,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApkDropOverlay } from '../ApkDropOverlay';
-import type { ApkInstallState } from '../ApkInstallQueue';
+import { DropOverlay } from '../DropOverlay';
+import type { DropState } from '../DropQueue';
 
 function drag(target: HTMLElement, type: string, files: File[] = []): Event {
     const event = new Event(type, { bubbles: true, cancelable: true });
@@ -13,11 +13,11 @@ function drag(target: HTMLElement, type: string, files: File[] = []): Event {
     return event;
 }
 
-describe('ApkDropOverlay', () => {
+describe('DropOverlay', () => {
     let video: HTMLElement;
     let canvas: HTMLElement;
-    let report: (state: ApkInstallState) => void;
-    let overlay: ApkDropOverlay;
+    let report: (state: DropState) => void;
+    let overlay: DropOverlay;
     const add = vi.fn();
     const disposeQueue = vi.fn();
 
@@ -29,7 +29,7 @@ describe('ApkDropOverlay', () => {
         canvas = document.createElement('canvas');
         video.appendChild(canvas);
         document.body.appendChild(video);
-        overlay = new ApkDropOverlay(video, (onState) => {
+        overlay = new DropOverlay(video, (onState) => {
             report = onState;
             return { add, dispose: disposeQueue };
         });
@@ -40,14 +40,14 @@ describe('ApkDropOverlay', () => {
         vi.useRealTimers();
     });
 
-    const hint = () => video.querySelector<HTMLElement>('.stream-apk-hint')!;
-    const rows = () => [...video.querySelectorAll('.stream-apk-row > span')].map((row) => row.textContent);
+    const hint = () => video.querySelector<HTMLElement>('.stream-drop-hint')!;
+    const rows = () => [...video.querySelectorAll('.stream-drop-row > span')].map((row) => row.textContent);
 
     it('shows the hint while something is dragged over the picture, children included', () => {
         expect(hint().hidden).toBe(true);
         drag(video, 'dragenter');
         expect(hint().hidden).toBe(false);
-        expect(hint().textContent).toBe('Thả APK để cài');
+        expect(hint().textContent).toBe('Thả để cài APK hoặc lưu file');
         drag(canvas, 'dragenter');
         drag(video, 'dragleave');
         expect(hint().hidden).toBe(false);
@@ -75,18 +75,18 @@ describe('ApkDropOverlay', () => {
     });
 
     it('follows one file through its states on one row', () => {
-        report({ kind: 'uploading', fileName: 'app.apk', percent: 45 });
+        report({ id: 1, kind: 'uploading', fileName: 'app.apk', percent: 45 });
         expect(rows()).toEqual(['app.apk: Đang tải 45%']);
-        report({ kind: 'installing', fileName: 'app.apk' });
+        report({ id: 1, kind: 'installing', fileName: 'app.apk' });
         expect(rows()).toEqual(['app.apk: Đang cài…']);
-        report({ kind: 'done', fileName: 'app.apk' });
+        report({ id: 1, kind: 'done', fileName: 'app.apk' });
         expect(rows()).toEqual(['✓ Đã cài app.apk']);
     });
 
     it('hides the done message after 4 s but keeps an error until it is closed', () => {
-        report({ kind: 'uploading', fileName: 'a.apk', percent: 0 });
-        report({ kind: 'done', fileName: 'a.apk' });
-        report({ kind: 'error', fileName: 'b.apk', message: 'File rỗng' });
+        report({ id: 1, kind: 'uploading', fileName: 'a.apk', percent: 0 });
+        report({ id: 1, kind: 'done', fileName: 'a.apk' });
+        report({ id: 2, kind: 'error', fileName: 'b.apk', message: 'File rỗng' });
         vi.advanceTimersByTime(3_999);
         expect(rows()).toEqual(['✓ Đã cài a.apk', 'b.apk: File rỗng']);
         vi.advanceTimersByTime(60_000);
@@ -96,20 +96,29 @@ describe('ApkDropOverlay', () => {
     });
 
     it('keeps an earlier error while the same file is tried again', () => {
-        report({ kind: 'error', fileName: 'a.apk', message: 'Mất kết nối' });
-        report({ kind: 'uploading', fileName: 'a.apk', percent: 0 });
+        report({ id: 1, kind: 'error', fileName: 'a.apk', message: 'Mất kết nối' });
+        report({ id: 2, kind: 'uploading', fileName: 'a.apk', percent: 0 });
         expect(rows()).toEqual(['a.apk: Mất kết nối', 'a.apk: Đang tải 0%']);
     });
 
+    it('says where a file was saved, under the name it got', () => {
+        report({ id: 1, kind: 'queued', fileName: 'ảnh.png' });
+        expect(rows()).toEqual(['ảnh.png: Đang chờ…']);
+        report({ id: 1, kind: 'saving', fileName: 'ảnh.png' });
+        expect(rows()).toEqual(['ảnh.png: Đang lưu…']);
+        report({ id: 1, kind: 'done', fileName: 'ảnh.png', saved: { dir: 'Pictures', name: 'ảnh (1).png' } });
+        expect(rows()).toEqual(['✓ Đã lưu ảnh (1).png vào Pictures']);
+    });
+
     it('shows a file name as text, never as markup', () => {
-        report({ kind: 'error', fileName: '<img src=x>.apk', message: 'File rỗng' });
+        report({ id: 1, kind: 'error', fileName: '<img src=x>.apk', message: 'File rỗng' });
         expect(video.querySelector('img')).toBeNull();
     });
 
     it('goes away completely on dispose', () => {
         overlay.dispose();
         expect(disposeQueue).toHaveBeenCalled();
-        expect(video.querySelector('.stream-apk-overlay')).toBeNull();
+        expect(video.querySelector('.stream-drop-overlay')).toBeNull();
         drag(video, 'drop', [new File(['PK'], 'app.apk')]);
         expect(add).not.toHaveBeenCalled();
     });
@@ -117,9 +126,9 @@ describe('ApkDropOverlay', () => {
     it('takes no room in the layout and lets taps through except on the close button', () => {
         const css = fs.readFileSync(path.resolve('src/style/ws-scrcpy.css'), 'utf8');
         const rule = (selector: string) => css.split(`\n${selector} {`)[1]?.split('}')[0];
-        expect(rule('.stream-apk-overlay')).toContain('pointer-events: none');
+        expect(rule('.stream-drop-overlay')).toContain('pointer-events: none');
         // A long message must not widen the picture's grid cell, and the window with it.
-        expect(rule('.stream-apk-overlay')).toContain('contain: size');
-        expect(rule('.stream-apk-row > button')).toContain('pointer-events: auto');
+        expect(rule('.stream-drop-overlay')).toContain('contain: size');
+        expect(rule('.stream-drop-row > button')).toContain('pointer-events: auto');
     });
 });

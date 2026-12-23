@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /**
- * Dropping an APK on the live screen, through the real StreamClientScrcpy: only
+ * Dropping files on the live screen, through the real StreamClientScrcpy: only
  * the socket, the player, the toolbox and the upload channel are faked.
  */
 
@@ -48,8 +48,8 @@ vi.mock('../../../player/webCodecsConfig', async (importOriginal) => ({
     probeDecodeSupport: async () => true,
 }));
 
-const { openApkChannel } = vi.hoisted(() => ({ openApkChannel: vi.fn() }));
-vi.mock('../../apkInstall/openApkChannel', () => ({ openApkChannel }));
+const { openDropChannel } = vi.hoisted(() => ({ openDropChannel: vi.fn() }));
+vi.mock('../../fileDrop/openDropChannel', () => ({ openDropChannel }));
 
 import { waitFor } from '../../../../testSupport/waitFor';
 import type { ParamsStreamScrcpy } from '../../../../types/ParamsStreamScrcpy';
@@ -115,7 +115,7 @@ afterEach(() => {
 
 it('installs an APK dropped on the live screen on that device, until the stream stops', async () => {
     const push = vi.fn().mockResolvedValue(undefined);
-    openApkChannel.mockResolvedValue({ push, dispose: vi.fn() });
+    openDropChannel.mockResolvedValue({ push, dispose: vi.fn() });
     const container = document.createElement('div');
     document.body.appendChild(container);
     const { stop } = StreamClientScrcpy.start(params, undefined, true, videoSettings(), container);
@@ -130,7 +130,7 @@ it('installs an APK dropped on the live screen on that device, until the stream 
 
     drop();
     await waitFor(() => expect(video.textContent).toContain('✓ Đã cài app.apk'));
-    expect(openApkChannel).toHaveBeenCalledWith(
+    expect(openDropChannel).toHaveBeenCalledWith(
         'device-1',
         expect.objectContaining({ hostname: 'localhost', port: 8000, secure: false, pathname: '' }),
     );
