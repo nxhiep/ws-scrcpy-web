@@ -172,6 +172,21 @@ describe('FilePushReader in install mode', () => {
         expect(newFiles()).toEqual([]);
     });
 
+    it.each(['install', 'push'] as const)('delivers nothing when the last write fails (%s)', async (mode) => {
+        const reader = open(mode);
+        channel.upload('app.apk', ['PK-one', '-two']);
+        const stream = (reader as unknown as { writeStream: fs.WriteStream }).writeStream;
+        const fail = (done: (error: Error) => void) => done(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+        stream._write = (_chunk, _encoding, done) => fail(done);
+        stream._writev = (_chunks, done) => fail(done);
+        channel.finish();
+        await waitFor(() => expect(channel.closed !== undefined).toBe(true));
+        expect(channel.closed?.code).toBe(4000 - FilePushResponseStatus.ERROR_NO_SPACE);
+        expect(install).not.toHaveBeenCalled();
+        expect(push).not.toHaveBeenCalled();
+        expect(newFiles()).toEqual([]);
+    });
+
     it('still pushes in the default mode', async () => {
         open();
         channel.upload('/sdcard/app.apk', ['PK']);

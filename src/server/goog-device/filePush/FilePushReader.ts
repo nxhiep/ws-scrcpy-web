@@ -170,9 +170,14 @@ export class FilePushReader {
                 }
                 this.state = State.FINISH;
                 if (this.writeStream) {
-                    await new Promise<void>((resolve) => {
-                        this.writeStream!.end(() => resolve());
+                    // The callback also runs on failure, ahead of the 'error' event.
+                    const error = await new Promise<Error | null | undefined>((resolve) => {
+                        this.writeStream!.end(resolve);
                     });
+                    if (error) {
+                        this.onWriteError(error);
+                        return;
+                    }
                     this.writeStream = undefined;
                 }
                 // The write failed or the client left while the last bytes were

@@ -8,7 +8,7 @@ Nhánh dùng là `apk`. Nhánh `main` là bản chụp của bản gốc lúc fo
 
 Bản gốc `X.Y.Z` thành `X.Y.(Z×100 + n)`: 0.5.13 → 0.5.1301, 0.5.1302. Chỉ có bản Linux x86_64. Mã nguồn đầy đủ của từng bản nằm trong `source.tar.gz` của bản phát hành đó.
 
-App chỉ tự cập nhật từ fork này khi `githubOwner` là `nxhiep`.
+Bản fork mặc định tự cập nhật từ `nxhiep`. Máy đang chạy bản gốc: đổi **github owner** thành `nxhiep` trong Settings → Updates rồi cập nhật.
 
 ## Tự phát hành
 

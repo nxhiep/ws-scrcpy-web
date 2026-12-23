@@ -114,10 +114,12 @@ describe('ApkDropOverlay', () => {
         expect(add).not.toHaveBeenCalled();
     });
 
-    it('lets taps through to the phone except on the close button', () => {
+    it('takes no room in the layout and lets taps through except on the close button', () => {
         const css = fs.readFileSync(path.resolve('src/style/ws-scrcpy.css'), 'utf8');
         const rule = (selector: string) => css.split(`\n${selector} {`)[1]?.split('}')[0];
         expect(rule('.stream-apk-overlay')).toContain('pointer-events: none');
+        // A long message must not widen the picture's grid cell, and the window with it.
+        expect(rule('.stream-apk-overlay')).toContain('contain: size');
         expect(rule('.stream-apk-row > button')).toContain('pointer-events: auto');
     });
 });

@@ -136,6 +136,8 @@
 .stream-apk-overlay {
     grid-area: 1 / 1;
     place-self: stretch;
+    /* A long message must not widen the cell, and the window with it. */
+    contain: size;
     z-index: 3;
     display: flex;
     flex-direction: column;
