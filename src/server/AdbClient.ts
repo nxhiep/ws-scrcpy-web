@@ -1,6 +1,8 @@
 import { type ChildProcess, execFile, spawn } from 'child_process';
 import * as path from 'path';
 import { promisify } from 'util';
+import { extractInstallFailure } from '../common/apkInstall';
+import { closeReason } from '../common/closeReason';
 import { AdbDaemonManager } from './AdbDaemonManager';
 import { assertSerial } from './security/deviceInput';
 
@@ -74,6 +76,8 @@ export const DEFAULT_TIMEOUT_MS = {
     disconnect: 5_000,
     forwardOps: 5_000,
     shell: 30_000,
+    // Streams the whole APK, then may wait for a confirmation on the phone.
+    install: 300_000,
 } as const;
 
 export function parseMdnsOutput(output: string): MdnsDevice[] {
@@ -145,6 +149,16 @@ export function parseGetProp(output: string): Record<string, string> {
  */
 export function parsePairGuid(output: string): string | undefined {
     return /\[guid=([^\]]+)\]/.exec(output)?.[1];
+}
+
+function installFailureOf(e: unknown): string {
+    if (e instanceof AdbExecError) {
+        if (e.kind === 'timeout') return 'INSTALL_TIMEOUT';
+        const cause = e.cause as { stdout?: unknown; stderr?: unknown } | undefined;
+        const text = [cause?.stdout, cause?.stderr].filter((part) => typeof part === 'string').join('\n');
+        if (text.trim()) return extractInstallFailure(text);
+    }
+    return e instanceof Error ? e.message : String(e);
 }
 
 export class AdbClient {
@@ -244,6 +258,26 @@ export class AdbClient {
 
     async push(serial: string, local: string, remote: string): Promise<void> {
         await this.exec(['-s', serial, 'push', local, remote]);
+    }
+
+    /**
+     * Install an APK over any existing copy, keeping its data. Rejects with an
+     * Error whose message is the failure code alone (see extractInstallFailure),
+     * cut to fit a WebSocket close reason.
+     */
+    async install(serial: string, localApk: string): Promise<void> {
+        let output: string;
+        try {
+            output = await this.exec(['-s', serial, 'install', '-r', localApk], {
+                timeoutMs: DEFAULT_TIMEOUT_MS.install,
+            });
+        } catch (e) {
+            throw new Error(closeReason(installFailureOf(e)));
+        }
+        // Older adb versions exit 0 after printing "Failure [...]".
+        if (!/^Success\b/m.test(output)) {
+            throw new Error(closeReason(extractInstallFailure(output)));
+        }
     }
 
     async pull(serial: string, remote: string, local: string): Promise<void> {
