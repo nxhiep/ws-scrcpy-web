@@ -10,9 +10,9 @@
  *   --svg-checkbox-bg-color) are defined ONLY here; app.css imports this file
  *   and does not repeat them.
  * - The overlay tokens (--controls-bg-color, --text-color, --warning-color,
- *   --info-color, --button-text-color, --button-border-color) are app-wide and
- *   canonically live in app.css. They are copied here, with app.css's values,
- *   because the locked notice and the clipboard prompt over the video use them
+ *   --info-color, --button-text-color, --button-border-color, --main-bg-color)
+ *   are app-wide and canonically live in app.css. They are copied here, with app.css's values, because the locked
+ *   notice, the clipboard prompt and the APK drop overlay over the video use them
  *   and embed.html has no app.css to supply them. On app.css pages its own
  *   definitions come later with the same values, so nothing changes there.
  *   design-tokens.test.ts holds the two copies equal in both themes.
@@ -30,6 +30,7 @@
     --info-color: #60a5fa;
     --button-text-color: hsl(214, 82%, 76%);
     --button-border-color: #444444;
+    --main-bg-color: #2a2a2a;
 }
 
 @media (prefers-color-scheme: light) {
@@ -44,6 +45,7 @@
         --info-color: #0969da;
         --button-text-color: #0d6efd;
         --button-border-color: #c0c6cc;
+        --main-bg-color: #ffffff;
     }
 }
 
@@ -58,6 +60,7 @@
     --info-color: #0969da;
     --button-text-color: #0d6efd;
     --button-border-color: #c0c6cc;
+    --main-bg-color: #ffffff;
 }
 
 /* Stream layout: device-view is a flex row (video | toolbar). Video cell uses
@@ -126,6 +129,63 @@
 
 .stream-locked-notice[hidden] {
     display: none;
+}
+
+/* Dropping an APK on the picture. The phone may be asking for a confirmation
+ * underneath, so only the close button takes the pointer. */
+.stream-apk-overlay {
+    grid-area: 1 / 1;
+    place-self: stretch;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-width: 0;
+    padding: 0.75rem;
+    pointer-events: none;
+    font-size: 0.85rem;
+}
+
+.stream-apk-hint,
+.stream-apk-row {
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 0.6rem 1rem;
+    border: 1px solid var(--info-color);
+    border-radius: 4px;
+    background-color: var(--main-bg-color);
+    color: var(--text-color);
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.stream-apk-hint {
+    border-style: dashed;
+    font-size: 1rem;
+}
+
+.stream-apk-hint[hidden] {
+    display: none;
+}
+
+.stream-apk-row.error {
+    display: flex;
+    gap: 0.6rem;
+    border-color: var(--warning-color);
+    text-align: left;
+}
+
+.stream-apk-row > button {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    pointer-events: auto;
 }
 
 /* Offered when the browser refuses to put the device's clipboard on this

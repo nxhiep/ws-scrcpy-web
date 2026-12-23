@@ -66,8 +66,14 @@ describe('openApkChannel', () => {
         vi.stubGlobal('Blob', NodeBlob);
         vi.stubGlobal('File', NodeFile);
     });
-    afterEach(() => {
+    /** An install that waits for a tap on the phone, until the test is over. */
+    let tap = () => {};
+    const waitForPhone = () => new Promise<void>((resolve) => (tap = resolve));
+    afterEach(async () => {
         vi.useRealTimers();
+        // The server deletes its temp file once the install settles.
+        tap();
+        await new Promise((resolve) => setTimeout(resolve, 0));
         vi.unstubAllGlobals();
     });
     async function connected() {
@@ -100,7 +106,7 @@ describe('openApkChannel', () => {
     it.each([1006, 1000])(
         'says the phone may still be installing when the socket ends (%i) mid-install',
         async (code) => {
-            install.mockReturnValue(new Promise(() => {}));
+            install.mockImplementation(waitForPhone);
             const pusher = await connected();
             const pushing = pusher.push(apk(), () => {});
             const outcome = expect(pushing).rejects.toThrow(/^Mất kết nối khi đang cài\. Kiểm tra trên điện thoại\.$/);
@@ -148,7 +154,7 @@ describe('openApkChannel', () => {
     // Cloudflare drops a WebSocket that is silent for 100 s, and an install can
     // sit that long waiting for a tap on the phone.
     it('keeps the socket busy while an install is pending', async () => {
-        install.mockReturnValue(new Promise(() => {}));
+        install.mockImplementation(waitForPhone);
         const pusher = await connected();
         const seen = vi.fn();
         fsChannel.addEventListener('message', seen);

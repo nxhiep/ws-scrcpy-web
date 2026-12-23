@@ -24,6 +24,9 @@ import Size from '../../Size';
 import Util from '../../Util';
 import { html } from '../../ui/HtmlTag';
 import VideoSettings from '../../VideoSettings';
+import { ApkDropOverlay } from '../apkInstall/ApkDropOverlay';
+import { ApkInstallQueue } from '../apkInstall/ApkInstallQueue';
+import { openApkChannel } from '../apkInstall/openApkChannel';
 import DeviceMessage from '../DeviceMessage';
 import { type KeyEventListener, KeyInputHandler } from '../KeyInputHandler';
 import { GoogToolBox } from '../toolbox/GoogToolBox';
@@ -480,6 +483,7 @@ export class StreamClientScrcpy
             this.audioPlayer = undefined;
             if (this.player) this.player.stop();
             this.clipboardPrompt.dispose();
+            apkDrop.dispose();
         };
 
         this.stopFn = () => stop();
@@ -501,6 +505,10 @@ export class StreamClientScrcpy
         video.appendChild(this.clipboardPrompt.element);
         video.appendChild(this.lockedNotice);
         deviceView.appendChild(video);
+        const apkDrop = new ApkDropOverlay(
+            video,
+            (onState) => new ApkInstallQueue(() => openApkChannel(udid, this.params), onState),
+        );
         player.setParent(video);
         player.pause();
 
