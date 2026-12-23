@@ -18,12 +18,15 @@ enum State {
     CANCEL = 5,
 }
 
+/** Store the upload at the path the client names, or install it as an APK. */
+export type FilePushMode = 'push' | 'install';
+
 export class FilePushReader {
     private static fileId = 1;
     private static maxId = 4294967295; // 2^32 - 1
 
-    public static handle(serial: string, channel: WebSocket): FilePushReader {
-        return new FilePushReader(serial, channel);
+    public static handle(serial: string, channel: WebSocket, mode: FilePushMode = 'push'): FilePushReader {
+        return new FilePushReader(serial, channel, mode);
     }
 
     public static getNextId(): number {
@@ -49,10 +52,13 @@ export class FilePushReader {
     private tempFilePath = '';
     private writeStream?: fs.WriteStream | undefined;
     private disposed = false;
+    /** adb is reading the temp file: whoever started it deletes the file, not release(). */
+    private delivering = false;
 
     constructor(
         private readonly serial: string,
         private readonly channel: WebSocket,
+        private readonly mode: FilePushMode = 'push',
     ) {
         channel.addEventListener('message', this.onMessage);
         channel.addEventListener('close', this.onClose);
@@ -74,6 +80,7 @@ export class FilePushReader {
     }
 
     private closeWithError(code: number, message?: string): void {
+        if (this.disposed) return;
         this.channel.removeEventListener('message', this.onMessage);
         this.channel.removeEventListener('close', this.onClose);
         this.channel.close(4000 - code, message === undefined ? undefined : closeReason(message));
@@ -120,8 +127,15 @@ export class FilePushReader {
                 this.fileName = safeFileName;
                 this.state = State.START;
                 // Create a temp file to accumulate chunks
-                this.tempFilePath = path.join(os.tmpdir(), `adb_push_${this.pushId}_${Date.now()}`);
+                // (adb refuses to install a file that is not named *.apk)
+                this.tempFilePath = path.join(
+                    os.tmpdir(),
+                    this.mode === 'install'
+                        ? `apk_install_${this.pushId}_${Date.now()}.apk`
+                        : `adb_push_${this.pushId}_${Date.now()}`,
+                );
                 this.writeStream = fs.createWriteStream(this.tempFilePath);
+                this.writeStream.on('error', this.onWriteError);
                 this.sendResponse(FilePushResponseStatus.NO_ERROR);
                 break;
             }
@@ -161,6 +175,9 @@ export class FilePushReader {
                     });
                     this.writeStream = undefined;
                 }
+                // The write failed or the client left while the last bytes were
+                // being flushed; release() has already cleaned up.
+                if (this.disposed) return;
                 // Push temp file to device. §25 — using-declaration replaces
                 // the prior try/finally cleanupTempFile. Inline because
                 // cleanupTempFile is an existing instance method we don't
@@ -173,8 +190,13 @@ export class FilePushReader {
                             this.cleanupTempFile();
                         },
                     };
+                    this.delivering = true;
                     try {
-                        await this.adbClient.push(this.serial, this.tempFilePath, this.fileName);
+                        if (this.mode === 'install') {
+                            await this.adbClient.install(this.serial, this.tempFilePath);
+                        } else {
+                            await this.adbClient.push(this.serial, this.tempFilePath, this.fileName);
+                        }
                         this.sendResponse(FilePushResponseStatus.NO_ERROR);
                     } catch (error: any) {
                         Logger.for('FilePushReader').error(
@@ -192,11 +214,7 @@ export class FilePushReader {
                     return;
                 }
                 this.state = State.CANCEL;
-                if (this.writeStream) {
-                    this.writeStream.end();
-                    this.writeStream = undefined;
-                }
-                this.cleanupTempFile();
+                this.discardUpload();
                 this.sendResponse(FilePushResponseStatus.NO_ERROR);
                 this.release();
                 break;
@@ -219,6 +237,31 @@ export class FilePushReader {
         }
     }
 
+    /**
+     * Drop a partial upload. The file is unlinked again once the stream has
+     * closed: a client can leave before the file was even opened, and the late
+     * open would recreate it.
+     */
+    private discardUpload(): void {
+        const { writeStream, tempFilePath } = this;
+        this.writeStream = undefined;
+        if (writeStream && !writeStream.closed) {
+            writeStream.once('close', () => fs.rm(tempFilePath, { force: true }, () => {}));
+            writeStream.destroy();
+        }
+        this.cleanupTempFile();
+    }
+
+    /** An 'error' event nobody listens to takes the whole server down (a full temp disk, say). */
+    private onWriteError = (error: NodeJS.ErrnoException): void => {
+        Logger.for('FilePushReader').error(`Temp file error (${this.serial}):`, error.message);
+        this.closeWithError(
+            error.code === 'ENOSPC'
+                ? FilePushResponseStatus.ERROR_NO_SPACE
+                : FilePushResponseStatus.ERROR_FAILED_TO_WRITE,
+        );
+    };
+
     private onClose = (): void => {
         this.release();
     };
@@ -228,11 +271,9 @@ export class FilePushReader {
             return;
         }
         this.disposed = true;
-        if (this.writeStream) {
-            this.writeStream.end();
-            this.writeStream = undefined;
+        if (!this.delivering) {
+            this.discardUpload();
         }
-        this.cleanupTempFile();
         this.channel.removeEventListener('message', this.onMessage);
         this.channel.removeEventListener('close', this.onClose);
         const { readyState, CLOSED, CLOSING } = this.channel;

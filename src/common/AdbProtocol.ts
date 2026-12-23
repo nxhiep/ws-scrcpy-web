@@ -7,6 +7,8 @@ const AdbProtocol = {
     LIST: 'LIST',
     RECV: 'RECV',
     SEND: 'SEND',
+    // Ours, not adb's: an upload that is installed instead of stored.
+    INST: 'INST',
     DATA: 'DATA',
     DONE: 'DONE',
     DENT: 'DENT',

@@ -1,0 +1,195 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CommandControlMessage, FilePushState } from '../../app/controlMessage/CommandControlMessage';
+import { FilePushResponseStatus } from '../../app/googDevice/filePush/FilePushResponseStatus';
+import Protocol from '../../common/AdbProtocol';
+import type { Multiplexer } from '../../packages/multiplexer/Multiplexer';
+import { waitFor } from '../../testSupport/waitFor';
+import { AdbClient } from '../AdbClient';
+import { FilePushReader } from '../goog-device/filePush/FilePushReader';
+import { FileListing } from '../goog-device/mw/FileListing';
+
+// AdbUtils reads the adb path from Config while it is being imported.
+vi.mock('../Config', () => ({ Config: { getInstance: () => ({ adbPath: '/opt/adb/adb' }) } }));
+
+/** The channel surface FilePushReader uses, recording what the browser would receive. */
+class FakeChannel extends EventTarget {
+    readonly OPEN = 1;
+    readonly CLOSING = 2;
+    readonly CLOSED = 3;
+    readyState = 1;
+    readonly codes: number[] = [];
+    pushId = -1;
+    closed?: { code?: number | undefined; reason?: string | undefined };
+
+    send(data: Buffer): void {
+        const code = data.readInt8(2);
+        if (code === FilePushResponseStatus.NEW_PUSH_ID) this.pushId = data.readInt16BE(0);
+        this.codes.push(code);
+    }
+    close(code?: number, reason?: string): void {
+        if (this.readyState === this.CLOSED) return;
+        this.readyState = this.CLOSED;
+        this.closed = { code, reason };
+    }
+    /** The browser went away. */
+    drop(): void {
+        this.readyState = this.CLOSED;
+        this.dispatchEvent(new Event('close'));
+    }
+    message(params: Parameters<typeof CommandControlMessage.createPushFileCommand>[0]): void {
+        const bytes = CommandControlMessage.createPushFileCommand(params).toUint8Array();
+        this.dispatchEvent(new MessageEvent('message', { data: Uint8Array.from(bytes).buffer }));
+    }
+    upload(fileName: string, chunks: string[]): void {
+        this.message({ id: 0, state: FilePushState.NEW });
+        const id = this.pushId;
+        this.message({ id, state: FilePushState.START, fileName, fileSize: chunks.join('').length });
+        for (const chunk of chunks) {
+            this.message({ id, state: FilePushState.APPEND, chunk: new TextEncoder().encode(chunk) });
+        }
+    }
+    finish(): void {
+        this.message({ id: this.pushId, state: FilePushState.FINISH });
+    }
+}
+
+const leftovers = () => fs.readdirSync(os.tmpdir()).filter((name) => /^(apk_install|adb_push)_/.test(name));
+
+describe('FilePushReader in install mode', () => {
+    let channel: FakeChannel;
+    const install = vi.spyOn(AdbClient.prototype, 'install');
+    const push = vi.spyOn(AdbClient.prototype, 'push');
+    let before: string[];
+
+    beforeEach(() => {
+        before = leftovers();
+        channel = new FakeChannel();
+        install.mockReset().mockResolvedValue(undefined);
+        push.mockReset().mockResolvedValue(undefined);
+    });
+    afterEach(() => {
+        for (const name of leftovers()) {
+            if (!before.includes(name)) fs.rmSync(path.join(os.tmpdir(), name), { force: true });
+        }
+    });
+    const open = (mode?: 'push' | 'install') => FilePushReader.handle('SER', channel as unknown as WebSocket, mode);
+    const newFiles = () => leftovers().filter((name) => !before.includes(name));
+
+    it('installs the received bytes and answers NO_ERROR', async () => {
+        let bytes = '';
+        install.mockImplementation(async (_serial, file) => {
+            bytes = fs.readFileSync(file, 'utf8');
+        });
+        open('install');
+        channel.upload('app.apk', ['PK-one', '-two']);
+        const answered = channel.codes.length;
+        channel.finish();
+        await waitFor(() => expect(channel.codes.length > answered).toBe(true));
+        expect(channel.codes[channel.codes.length - 1]).toBe(FilePushResponseStatus.NO_ERROR);
+        expect(install).toHaveBeenCalledWith('SER', expect.stringMatching(/\.apk$/));
+        expect(bytes).toBe('PK-one-two');
+        expect(push).not.toHaveBeenCalled();
+    });
+
+    it('ignores the client file name when naming the temp file', async () => {
+        open('install');
+        channel.upload('../../x y;.apk', ['PK']);
+        channel.finish();
+        await waitFor(() => expect(install.mock.calls.length > 0).toBe(true));
+        const file = install.mock.calls[0]![1];
+        expect(path.dirname(file)).toBe(path.resolve(os.tmpdir()));
+        expect(path.basename(file)).toMatch(/^apk_install_\d+_\d+\.apk$/);
+    });
+
+    it('closes with 4012 and the install code on failure', async () => {
+        install.mockRejectedValue(new Error('INSTALL_FAILED_UPDATE_INCOMPATIBLE'));
+        open('install');
+        channel.upload('app.apk', ['PK']);
+        channel.finish();
+        await waitFor(() => expect(channel.closed !== undefined).toBe(true));
+        expect(channel.closed).toEqual({ code: 4012, reason: 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' });
+    });
+
+    it.each([
+        ['success', () => install.mockResolvedValue(undefined)],
+        ['failure', () => install.mockRejectedValue(new Error('INSTALL_FAILED_INVALID_APK'))],
+    ])('deletes the temp file after %s', async (_name, arrange) => {
+        arrange();
+        open('install');
+        channel.upload('app.apk', ['PK']);
+        await waitFor(() => expect(newFiles().length === 1).toBe(true));
+        channel.finish();
+        await waitFor(() => expect(channel.closed !== undefined).toBe(true));
+        expect(newFiles()).toEqual([]);
+    });
+
+    it('deletes the temp file when the channel closes mid-upload', async () => {
+        open('install');
+        channel.upload('app.apk', ['PK']);
+        await waitFor(() => expect(newFiles().length === 1).toBe(true));
+        channel.drop();
+        expect(newFiles()).toEqual([]);
+        expect(install).not.toHaveBeenCalled();
+    });
+
+    it('does not install when the channel closes before the file is fully written', async () => {
+        open('install');
+        channel.upload('app.apk', ['PK']);
+        channel.finish();
+        channel.drop();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(install).not.toHaveBeenCalled();
+        expect(newFiles()).toEqual([]);
+    });
+
+    it('keeps the temp file until install settles when the channel closes during install', async () => {
+        let settle = () => {};
+        install.mockImplementation(() => new Promise<void>((resolve) => (settle = resolve)));
+        open('install');
+        channel.upload('app.apk', ['PK']);
+        channel.finish();
+        await waitFor(() => expect(install.mock.calls.length > 0).toBe(true));
+        channel.drop();
+        expect(newFiles()).toHaveLength(1);
+        settle();
+        await waitFor(() => expect(newFiles().length === 0).toBe(true));
+    });
+
+    it.each([
+        ['ENOSPC', 4000 - FilePushResponseStatus.ERROR_NO_SPACE],
+        ['EIO', 4000 - FilePushResponseStatus.ERROR_FAILED_TO_WRITE],
+    ])('reports a temp write error (%s) instead of crashing', async (code, closeCode) => {
+        const reader = open('install');
+        channel.upload('app.apk', ['PK']);
+        const stream = (reader as unknown as { writeStream: fs.WriteStream }).writeStream;
+        stream.destroy(Object.assign(new Error(code), { code }));
+        await waitFor(() => expect(channel.closed !== undefined).toBe(true));
+        expect(channel.closed?.code).toBe(closeCode);
+        expect(install).not.toHaveBeenCalled();
+        expect(newFiles()).toEqual([]);
+    });
+
+    it('still pushes in the default mode', async () => {
+        open();
+        channel.upload('/sdcard/app.apk', ['PK']);
+        channel.finish();
+        await waitFor(() => expect(push.mock.calls.length > 0).toBe(true));
+        expect(push).toHaveBeenCalledWith('SER', expect.any(String), '/sdcard/app.apk');
+        expect(install).not.toHaveBeenCalled();
+    });
+
+    it('is what the INST command on the file channel opens', async () => {
+        const handle = FileListing as unknown as {
+            handleNewChannel(serial: string, channel: Multiplexer, data: ArrayBuffer): void;
+        };
+        const command = new TextEncoder().encode(Protocol.INST);
+        handle.handleNewChannel('SER', channel as unknown as Multiplexer, Uint8Array.from(command).buffer);
+        channel.upload('app.apk', ['PK']);
+        channel.finish();
+        await waitFor(() => expect(install.mock.calls.length > 0).toBe(true));
+        expect(push).not.toHaveBeenCalled();
+    });
+});
